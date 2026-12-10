@@ -1,0 +1,14 @@
+{
+  "name": "bike-routes-server",
+  "version": "1.0.0",
+  "description": "Локальний Node.js/Express сервер для карти веломаршрутів міста (Практична робота №14)",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "keywords": [],
+  "type": "commonjs",
+  "dependencies": {
+    "express": "^5.3.0"
+  }
+}

@@ -1,4 +1,5 @@
-const API_URL = 'https://jsonplaceholder.typicode.com/users';
+// Локальний API-ендпоінт Node.js-сервера (Практична робота №14)
+const API_URL = '/api/routes';
 const AVERAGE_SPEED_KMH = 15;
 
 let routesData = [];
@@ -321,29 +322,63 @@ function renderRoutesList(items, container) {
     }
 }
 
-function generateRoutesFromUsers(users) {
-    const shuffled = [...users];
-    for (let i = shuffled.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
-    }
-
-    const count = Math.floor(Math.random() * 5) + 6;
-    const selectedUsers = shuffled.slice(0, count);
-    const difficulties = ['Легка', 'Середня', 'Важка'];
-
-    return selectedUsers.map((user) => {
-        const km = Math.floor(Math.random() * 35) + 8;
-        const diff = difficulties[Math.floor(Math.random() * difficulties.length)];
+// Нормалізація маршрутів, отриманих від локального API (/api/routes)
+function normalizeRoutes(items) {
+    if (!Array.isArray(items)) return [];
+    return items.map((item) => {
+        const km = Number(item.distanceKm ?? item.lengthKm) || 0;
         return {
-            id: user.id,
-            name: user.name,
+            id: item.id,
+            name: item.name,
             lengthKm: km,
             distanceKm: km,
-            difficulty: diff,
-            city: user.address?.city || 'Київ'
+            difficulty: item.difficulty,
+            city: item.city || 'Київ',
+            surface: item.surface || '',
+            elevationGainM: item.elevationGainM ?? null,
+            description: item.description || ''
         };
     });
+}
+
+// Завантаження списку маршрутів із локального сервера за патерном async/await + response.ok
+async function fetchRoutesFromServer() {
+    const response = await fetch(API_URL);
+    if (!response.ok) {
+        let serverError = `Помилка сервера: код ${response.status}`;
+        try {
+            const errBody = await response.json();
+            if (errBody && errBody.error) {
+                serverError = `${errBody.error} (код ${response.status})`;
+            }
+        } catch (_) {
+            // Ігноруємо помилку розбору тіла, якщо відповідь не JSON
+        }
+        throw new Error(serverError);
+    }
+    const data = await response.json();
+    return normalizeRoutes(data);
+}
+
+// Завантаження деталей одного маршруту з локального сервера GET /api/routes/:id
+async function fetchRouteById(id) {
+    const response = await fetch(`${API_URL}/${encodeURIComponent(id)}`);
+    if (!response.ok) {
+        let serverError = `Помилка сервера: код ${response.status}`;
+        try {
+            const errBody = await response.json();
+            if (errBody && errBody.error) {
+                serverError = errBody.error;
+            }
+        } catch (_) {
+            // Ігноруємо помилку розбору тіла
+        }
+        const error = new Error(serverError);
+        error.status = response.status;
+        throw error;
+    }
+    const item = await response.json();
+    return normalizeRoutes([item])[0];
 }
 
 async function initData() {
@@ -352,28 +387,28 @@ async function initData() {
 
     try {
         await migrateLocalStorageToIndexedDB();
-        let dbRoutes = await getAllItems();
+        const existingDbRoutes = await getAllItems();
+        const localCustomRoutes = existingDbRoutes.filter((r) => r.isLocal);
 
-        if (!dbRoutes || dbRoutes.length === 0) {
-            const response = await fetch(API_URL);
-            if (!response.ok) {
-                throw new Error(`Помилка сервера: код ${response.status}`);
-            }
-            const data = await response.json();
-            const initialRoutes = generateRoutesFromUsers(data);
+        const serverRoutes = await fetchRoutesFromServer();
+        const combinedRoutes = [...serverRoutes, ...localCustomRoutes];
 
-            saveToLocalStorage(initialRoutes);
-            for (const r of initialRoutes) {
-                await putItem(r);
-            }
-            dbRoutes = initialRoutes;
+        await clearAllItems();
+        for (const r of combinedRoutes) {
+            await putItem(r);
         }
+        saveToLocalStorage(combinedRoutes);
 
-        routesData = dbRoutes;
+        routesData = combinedRoutes;
     } catch (error) {
-        errorMessage = 'Помилка доступу до локального сховища або мережі: ' + error.message;
+        errorMessage = 'Не вдалося завантажити дані з локального сервера: ' + error.message;
         console.error(error);
-        routesData = loadFromLocalStorage();
+        try {
+            const cachedDb = await getAllItems();
+            routesData = cachedDb.length > 0 ? cachedDb : loadFromLocalStorage();
+        } catch (_) {
+            routesData = loadFromLocalStorage();
+        }
     } finally {
         isLoading = false;
     }
@@ -385,12 +420,7 @@ async function loadData() {
     render();
 
     try {
-        const response = await fetch(API_URL);
-        if (!response.ok) {
-            throw new Error(`Помилка сервера: код ${response.status}`);
-        }
-        const data = await response.json();
-        const freshRoutes = generateRoutesFromUsers(data);
+        const freshRoutes = await fetchRoutesFromServer();
 
         await clearAllItems();
         for (const r of freshRoutes) {
@@ -496,7 +526,8 @@ function attachHomeEvents(container) {
                 lengthKm: km,
                 distanceKm: km,
                 difficulty: diffSelect.value,
-                city: 'Київ'
+                city: 'Київ',
+                isLocal: true
             };
 
             try {
@@ -565,10 +596,36 @@ function renderHome() {
     attachHomeEvents(app);
 }
 
-function renderRouteDetail(params) {
+async function renderRouteDetail(params) {
     const app = document.querySelector('#app');
-    const routeId = Number(params.id);
-    const route = routesData.find(item => Number(item.id) === routeId);
+    const requestedHash = window.location.hash;
+    const rawId = params.id;
+    const localRoute = routesData.find(item => String(item.id) === String(rawId));
+
+    let route = null;
+
+    if (localRoute && localRoute.isLocal) {
+        route = localRoute;
+    } else {
+        app.innerHTML = '<div class="loading-indicator">Завантаження деталей маршруту...</div>';
+        try {
+            route = await fetchRouteById(rawId);
+        } catch (error) {
+            if (window.location.hash !== requestedHash) return;
+            if (error.status === 404) {
+                renderNotFound(error.message);
+                return;
+            }
+            if (localRoute) {
+                route = localRoute;
+            } else {
+                renderNotFound(error.message);
+                return;
+            }
+        }
+    }
+
+    if (window.location.hash !== requestedHash) return;
 
     if (!route) {
         renderNotFound();
@@ -586,7 +643,10 @@ function renderRouteDetail(params) {
                 <p><strong>Маршрут:</strong> ${route.name}</p>
                 <p><strong>Місто:</strong> ${route.city}</p>
                 <p><strong>Довжина (distanceKm):</strong> ${distanceKm} км | <strong>Складність:</strong> <a href="#/difficulty/${encodeURIComponent(route.difficulty)}" data-link class="route-status">${route.difficulty}</a></p>
+                ${route.surface ? `<p><strong>Покриття:</strong> ${route.surface}</p>` : ''}
+                ${route.elevationGainM != null ? `<p><strong>Набір висоти:</strong> ${route.elevationGainM} м</p>` : ''}
                 <p><strong>Приблизний час у дорозі (15 км/год):</strong> ~${estimatedTime} год</p>
+                ${route.description ? `<p><strong>Опис:</strong> ${route.description}</p>` : ''}
 
                 <div class="elevation-profile">
                     <h3>Профіль висоти маршруту</h3>
@@ -634,12 +694,12 @@ function renderDifficultyFilter(params) {
     attachToolbarEvents(app);
 }
 
-function renderNotFound() {
+function renderNotFound(customMessage) {
     const app = document.querySelector('#app');
     app.innerHTML = `
         <section class="not-found">
             <h2>404 — Сторінку не знайдено</h2>
-            <p>Запитаний маршрут або сторінка не існує.</p>
+            <p>${customMessage || 'Запитаний маршрут або сторінка не існує.'}</p>
             <p><a href="#/" data-link class="btn-refresh">Повернутися на головну</a></p>
         </section>
     `;

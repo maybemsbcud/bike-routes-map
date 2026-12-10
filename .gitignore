@@ -1,0 +1,10 @@
+# Залежності Node.js
+node_modules/
+server/node_modules/
+
+# Логи та службові файли ОС
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+.env
