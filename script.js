@@ -262,6 +262,21 @@ function startElevationAnimation(route) {
     elevationAnimId = requestAnimationFrame(renderFrame);
 }
 
+/**
+ * Екранування спеціальних HTML-символів для безпечної підстановки
+ * даних користувача, параметрів URL чи відповідей API у HTML-шаблони.
+ */
+function escapeHtml(str) {
+    const map = {
+        '&': '&amp;',
+        '<': '&lt;',
+        '>': '&gt;',
+        '"': '&quot;',
+        "'": '&#39;'
+    };
+    return String(str ?? '').replace(/[&<>"']/g, (ch) => map[ch]);
+}
+
 function getDifficultyClass(difficulty) {
     if (difficulty === 'Легка') return 'easy';
     if (difficulty === 'Середня') return 'medium';
@@ -282,23 +297,43 @@ function createRouteCard(route) {
     card.className = `card ${diffClass}`.trim();
     card.dataset.km = distanceKm;
 
-    card.innerHTML = `
-        <div class="card-header">
-            <h3>${route.name}</h3>
-            <button type="button" class="btn-delete" title="Видалити маршрут">✕</button>
-        </div>
-        <p>${distanceKm} км, ${route.difficulty}${route.city ? ' • ' + route.city : ''}</p>
-        <div class="route-meta">
-            <span>Приблизний час у дорозі: ~${estimatedTimeHours} год (15 км/год)</span>
-            <a href="#/routes/${route.id}" data-link class="route-status">Детальніше →</a>
-        </div>
-    `;
+    // БЕЗПЕЧНО: створення DOM-елементів через createElement + textContent
+    // унеможливлює виконання HTML/JS із поля route.name та інших даних маршруту
+    const header = document.createElement('div');
+    header.className = 'card-header';
 
-    const deleteBtn = card.querySelector('.btn-delete');
+    const title = document.createElement('h3');
+    title.textContent = route.name;
+
+    const deleteBtn = document.createElement('button');
+    deleteBtn.type = 'button';
+    deleteBtn.className = 'btn-delete';
+    deleteBtn.title = 'Видалити маршрут';
+    deleteBtn.textContent = '✕';
     deleteBtn.addEventListener('click', (event) => {
         event.stopPropagation();
         removeRoute(route.id);
     });
+
+    header.append(title, deleteBtn);
+
+    const summary = document.createElement('p');
+    summary.textContent = `${distanceKm} км, ${route.difficulty}${route.city ? ' • ' + route.city : ''}`;
+
+    const meta = document.createElement('div');
+    meta.className = 'route-meta';
+
+    const timeSpan = document.createElement('span');
+    timeSpan.textContent = `Приблизний час у дорозі: ~${estimatedTimeHours} год (15 км/год)`;
+
+    const detailLink = document.createElement('a');
+    detailLink.href = `#/routes/${encodeURIComponent(route.id)}`;
+    detailLink.setAttribute('data-link', '');
+    detailLink.className = 'route-status';
+    detailLink.textContent = 'Детальніше →';
+
+    meta.append(timeSpan, detailLink);
+    card.append(header, summary, meta);
 
     card.addEventListener('click', (event) => {
         if (event.target.closest('button') || event.target.closest('a[data-link]')) return;
@@ -309,7 +344,7 @@ function createRouteCard(route) {
 }
 
 function renderRoutesList(items, container) {
-    container.innerHTML = '';
+    container.replaceChildren();
     if (!items || items.length === 0) {
         const emptyMsg = document.createElement('p');
         emptyMsg.textContent = 'Маршрутів за обраним критерієм не знайдено.';
@@ -488,7 +523,7 @@ function renderToolbarAndStatus(activeLevel) {
         </div>
 
         ${isLoading ? '<div id="loading-indicator" class="loading-indicator">Завантаження маршрутів...</div>' : ''}
-        ${errorMessage ? `<div id="error-message" class="error-message">${errorMessage}</div>` : ''}
+        ${errorMessage ? `<div id="error-message" class="error-message">${escapeHtml(errorMessage)}</div>` : ''}
     `;
 }
 
@@ -607,7 +642,10 @@ async function renderRouteDetail(params) {
     if (localRoute && localRoute.isLocal) {
         route = localRoute;
     } else {
-        app.innerHTML = '<div class="loading-indicator">Завантаження деталей маршруту...</div>';
+        const loadingEl = document.createElement('div');
+        loadingEl.className = 'loading-indicator';
+        loadingEl.textContent = 'Завантаження деталей маршруту...';
+        app.replaceChildren(loadingEl);
         try {
             route = await fetchRouteById(rawId);
         } catch (error) {
@@ -635,18 +673,19 @@ async function renderRouteDetail(params) {
     const distanceKm = Number(route.distanceKm ?? route.lengthKm);
     const estimatedTime = (distanceKm / AVERAGE_SPEED_KMH).toFixed(1);
 
+    // БЕЗПЕЧНО: усі динамічні поля маршруту екрануються через escapeHtml перед підстановкою в HTML
     app.innerHTML = `
         <aside class="route-detail-view">
             <p><a href="#/" data-link class="back-link">← Повернутися до списку маршрутів</a></p>
             <h2>Деталі обраного маршруту</h2>
             <div>
-                <p><strong>Маршрут:</strong> ${route.name}</p>
-                <p><strong>Місто:</strong> ${route.city}</p>
-                <p><strong>Довжина (distanceKm):</strong> ${distanceKm} км | <strong>Складність:</strong> <a href="#/difficulty/${encodeURIComponent(route.difficulty)}" data-link class="route-status">${route.difficulty}</a></p>
-                ${route.surface ? `<p><strong>Покриття:</strong> ${route.surface}</p>` : ''}
-                ${route.elevationGainM != null ? `<p><strong>Набір висоти:</strong> ${route.elevationGainM} м</p>` : ''}
-                <p><strong>Приблизний час у дорозі (15 км/год):</strong> ~${estimatedTime} год</p>
-                ${route.description ? `<p><strong>Опис:</strong> ${route.description}</p>` : ''}
+                <p><strong>Маршрут:</strong> ${escapeHtml(route.name)}</p>
+                <p><strong>Місто:</strong> ${escapeHtml(route.city)}</p>
+                <p><strong>Довжина (distanceKm):</strong> ${escapeHtml(distanceKm)} км | <strong>Складність:</strong> <a href="#/difficulty/${encodeURIComponent(route.difficulty)}" data-link class="route-status">${escapeHtml(route.difficulty)}</a></p>
+                ${route.surface ? `<p><strong>Покриття:</strong> ${escapeHtml(route.surface)}</p>` : ''}
+                ${route.elevationGainM != null ? `<p><strong>Набір висоти:</strong> ${escapeHtml(route.elevationGainM)} м</p>` : ''}
+                <p><strong>Приблизний час у дорозі (15 км/год):</strong> ~${escapeHtml(estimatedTime)} год</p>
+                ${route.description ? `<p><strong>Опис:</strong> ${escapeHtml(route.description)}</p>` : ''}
 
                 <div class="elevation-profile">
                     <h3>Профіль висоти маршруту</h3>
@@ -677,7 +716,7 @@ function renderDifficultyFilter(params) {
     app.innerHTML = `
         <section id="routes">
             <p><a href="#/" data-link class="back-link">← Усі маршрути</a></p>
-            <h2>Маршрути за складністю: ${level}</h2>
+            <h2>Маршрути за складністю: ${escapeHtml(level)}</h2>
 
             ${renderToolbarAndStatus(level)}
 
@@ -696,13 +735,25 @@ function renderDifficultyFilter(params) {
 
 function renderNotFound(customMessage) {
     const app = document.querySelector('#app');
-    app.innerHTML = `
-        <section class="not-found">
-            <h2>404 — Сторінку не знайдено</h2>
-            <p>${customMessage || 'Запитаний маршрут або сторінка не існує.'}</p>
-            <p><a href="#/" data-link class="btn-refresh">Повернутися на головну</a></p>
-        </section>
-    `;
+    const section = document.createElement('section');
+    section.className = 'not-found';
+
+    const heading = document.createElement('h2');
+    heading.textContent = '404 — Сторінку не знайдено';
+
+    const message = document.createElement('p');
+    message.textContent = customMessage || 'Запитаний маршрут або сторінка не існує.';
+
+    const backWrapper = document.createElement('p');
+    const backLink = document.createElement('a');
+    backLink.href = '#/';
+    backLink.setAttribute('data-link', '');
+    backLink.className = 'btn-refresh';
+    backLink.textContent = 'Повернутися на головну';
+    backWrapper.appendChild(backLink);
+
+    section.append(heading, message, backWrapper);
+    app.replaceChildren(section);
 }
 
 // Таблиця маршрутів клієнтського роутера: зіставлення шляху з відповідною view-функцією
@@ -745,7 +796,7 @@ function render() {
     if (!app) return;
 
     stopElevationAnimation();
-    app.innerHTML = '';
+    app.replaceChildren();
 
     const rawPath = window.location.hash.slice(1) || '/';
     const path = rawPath.startsWith('/') ? rawPath : '/' + rawPath;
