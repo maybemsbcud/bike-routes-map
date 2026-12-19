@@ -3,6 +3,7 @@ const path = require('path');
 const express = require('express');
 
 const app = express();
+app.disable('x-powered-by');
 const PORT = Number(process.env.PORT) || 3000;
 
 // Шлях до кореня клієнтського застосунку (index.html, script.js, css/, assets/)
@@ -26,14 +27,27 @@ app.use((req, res, next) => {
     next();
 });
 
-// Заголовки CORS на випадок запуску клієнта на окремому порту (наприклад, Live Server чи Vite)
+// HTTP-заголовки безпеки (Додаткове завдання extra-1: ПР14, ПР15).
+// Заголовок Access-Control-Allow-Origin: * прибрано: клієнт (index.html, script.js)
+// і API (/api/routes) обслуговуються цим самим сервером на одному origin,
+// тому діє стандартна Same-Origin Policy і відкритий wildcard CORS не потрібен.
+const CONTENT_SECURITY_POLICY = [
+    "default-src 'self'",
+    "script-src 'self'",
+    "style-src 'self'",
+    "img-src 'self' data:",
+    "font-src 'self'",
+    "connect-src 'self'",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "frame-ancestors 'none'"
+].join('; ');
+
 app.use((req, res, next) => {
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
-    if (req.method === 'OPTIONS') {
-        return res.sendStatus(204);
-    }
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Security-Policy', CONTENT_SECURITY_POLICY);
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('X-Frame-Options', 'DENY');
     next();
 });
 

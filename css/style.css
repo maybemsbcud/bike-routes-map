@@ -168,6 +168,13 @@ h2 {
     display: none !important;
 }
 
+.total-km {
+    font-weight: 800;
+    font-size: 1.25rem;
+    color: #b35000;
+    margin-bottom: 20px;
+}
+
 .cards {
     display: grid;
     grid-template-columns: 1fr;
@@ -406,9 +413,16 @@ aside h2 {
 }
 
 .elevation-profile h3 {
-    margin: 0 0 12px 0;
+    margin: 0 0 8px 0;
     font-size: 1.15rem;
     color: #1b5e20;
+}
+
+.elevation-meta {
+    margin: 0 0 12px 0;
+    font-size: 0.9rem;
+    color: #455a47;
+    font-weight: 600;
 }
 
 .canvas-wrapper {

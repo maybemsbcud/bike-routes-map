@@ -48,3 +48,23 @@ npm start
 - **Render** / **Railway** — для повного розгортання разом із Node.js/Express-сервером по протоколу `https://`.
 
 Використання HTTPS захищає трафік від перехоплення та підміни (MITM) і забезпечує роботу сучасних Web API (Geolocation, Service Worker тощо), які браузери обмежують у небезпечному контексті `http://` (окрім `localhost`).
+
+---
+
+## Додаткове завдання (`extra-1`)
+
+### 1. Профіль висоти на Canvas із реальних даних `routes.json` (ПР12)
+
+- Кожен маршрут у `server/data/routes.json` розширено масивом точок `elevationProfile` (`{ km, altitude }`), де кінцева дистанція відповідає `distanceKm`, а сумарний набір висот узгоджений із `elevationGainM`.
+- У `script.js` прибрано синтетичну формулу `Math.sin` / `Math.cos`: функція `getElevationPoints(route)` читає та валідує `route.elevationProfile`, а `normalizeRoutes()` передає профіль із `/api/routes` та `/api/routes/:id`.
+- Функція `startElevationAnimation(route)` плавно анімує реальну криву висот через `requestAnimationFrame`, відображає опорні точки з `routes.json`, поточну висоту рухомого маркера та коректно обробляє маршрути без заданого профілю.
+
+### 2. HTTP-заголовки безпеки та прибирання `Access-Control-Allow-Origin: *` (ПР14, ПР15)
+
+- У `server/server.js` прибрано middleware з `Access-Control-Allow-Origin: *`, оскільки клієнтська частина (`index.html`, `script.js`, `css/`) і API (`/api/routes`) роздаються одним сервером Express на спільному origin (`http://localhost:3000`), тому запити виконуються в межах Same-Origin Policy і wildcard CORS є зайвим та небажаним.
+- Додано заголовки безпеки для всіх відповідей сервера:
+  - `X-Content-Type-Options: nosniff` — заборона MIME-sniffing;
+  - `Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'` — сувора CSP без `'unsafe-inline'` і `'unsafe-eval'`;
+  - `Referrer-Policy: strict-origin-when-cross-origin` та `X-Frame-Options: DENY`;
+  - вимкнено заголовок `X-Powered-By` (`app.disable('x-powered-by')`).
+- Для сумісності зі строгою директивою `style-src 'self'` інлайн-стилі елемента `#total-km` винесено з `script.js` у `css/style.css` (`.total-km`).

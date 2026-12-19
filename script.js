@@ -105,31 +105,20 @@ async function migrateLocalStorageToIndexedDB() {
     localStorage.setItem('routes_migrated', 'true');
 }
 
+/**
+ * Повертає реальні точки профілю висоти маршруту з даних routes.json (route.elevationProfile).
+ * Синтетична генерація через sin/cos більше не використовується.
+ */
 function getElevationPoints(route) {
-    if (!route) return [];
-    const numPoints = 10;
-    const distance = Number(route.distanceKm ?? route.lengthKm) || 10;
-    const stepKm = distance / (numPoints - 1);
+    if (!route || !Array.isArray(route.elevationProfile)) return [];
 
-    let baseAlt = 120;
-    let variation = 25;
-    if (route.difficulty === 'Середня') {
-        baseAlt = 140;
-        variation = 50;
-    } else if (route.difficulty === 'Важка') {
-        baseAlt = 160;
-        variation = 95;
-    }
-
-    const points = [];
-    for (let i = 0; i < numPoints; i++) {
-        const km = Number((i * stepKm).toFixed(1));
-        const wave1 = Math.sin((i + route.id) * 0.9);
-        const wave2 = Math.cos((i * 1.5) + route.id);
-        const altitude = Math.round(baseAlt + (wave1 * variation * 0.6) + (wave2 * variation * 0.4));
-        points.push({ km, altitude });
-    }
-    return points;
+    return route.elevationProfile
+        .map((point) => ({
+            km: Number(point.km),
+            altitude: Number(point.altitude)
+        }))
+        .filter((point) => Number.isFinite(point.km) && Number.isFinite(point.altitude))
+        .sort((a, b) => a.km - b.km);
 }
 
 function stopElevationAnimation() {
@@ -146,23 +135,33 @@ function startElevationAnimation(route) {
     if (!canvas || !route) return;
 
     const ctx = canvas.getContext('2d');
-    const points = getElevationPoints(route);
-    if (points.length < 2) return;
-
     const width = canvas.width;
     const height = canvas.height;
-    const padding = { top: 30, right: 30, bottom: 40, left: 55 };
+    const points = getElevationPoints(route);
+
+    if (points.length < 2) {
+        ctx.clearRect(0, 0, width, height);
+        ctx.fillStyle = '#666';
+        ctx.font = '14px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('Дані профілю висоти для цього маршруту відсутні', width / 2, height / 2);
+        ctx.textAlign = 'start';
+        return;
+    }
+
+    const padding = { top: 30, right: 36, bottom: 40, left: 55 };
 
     const chartW = width - padding.left - padding.right;
     const chartH = height - padding.top - padding.bottom;
 
     const minAlt = Math.min(...points.map(p => p.altitude)) - 10;
     const maxAlt = Math.max(...points.map(p => p.altitude)) + 15;
+    const altRange = Math.max(maxAlt - minAlt, 1);
     const maxKm = points[points.length - 1].km || 1;
 
     const toCanvasCoords = (km, alt) => {
         const x = padding.left + (km / maxKm) * chartW;
-        const y = padding.top + chartH - ((alt - minAlt) / (maxAlt - minAlt)) * chartH;
+        const y = padding.top + chartH - ((alt - minAlt) / altRange) * chartH;
         return { x, y };
     };
 
@@ -182,12 +181,12 @@ function startElevationAnimation(route) {
         const gridLines = 4;
         for (let i = 0; i <= gridLines; i++) {
             const y = padding.top + (chartH / gridLines) * i;
-            const altVal = Math.round(maxAlt - ((maxAlt - minAlt) / gridLines) * i);
+            const altVal = Math.round(maxAlt - (altRange / gridLines) * i);
             ctx.beginPath();
             ctx.moveTo(padding.left, y);
             ctx.lineTo(width - padding.right, y);
             ctx.stroke();
-            ctx.fillText(`${altVal} м`, 10, y + 4);
+            ctx.fillText(`${altVal} м`, 8, y + 4);
         }
 
         ctx.beginPath();
@@ -196,24 +195,36 @@ function startElevationAnimation(route) {
         ctx.strokeStyle = '#9e9e9e';
         ctx.stroke();
 
+        // Підписи осі X за реальними кілометровими відмітками з routes.json
         for (let i = 0; i < points.length; i += 2) {
             const p = points[i];
             const { x } = toCanvasCoords(p.km, p.altitude);
             ctx.fillText(`${p.km} км`, x - 12, height - 15);
         }
+        if ((points.length - 1) % 2 !== 0) {
+            const last = points[points.length - 1];
+            const { x } = toCanvasCoords(last.km, last.altitude);
+            ctx.fillText(`${last.km} км`, x - 18, height - 15);
+        }
 
         const currentDistance = maxKm * progress;
         const visiblePoints = [];
+        const revealedDataPoints = [];
 
         for (let i = 0; i < points.length; i++) {
             if (points[i].km <= currentDistance) {
-                visiblePoints.push(toCanvasCoords(points[i].km, points[i].altitude));
+                const coords = toCanvasCoords(points[i].km, points[i].altitude);
+                visiblePoints.push({ ...coords, km: points[i].km, altitude: points[i].altitude });
+                revealedDataPoints.push(coords);
             } else {
+                if (i === 0) break;
                 const prev = points[i - 1];
                 const curr = points[i];
-                const t = (currentDistance - prev.km) / (curr.km - prev.km);
+                const span = curr.km - prev.km;
+                const t = span > 0 ? (currentDistance - prev.km) / span : 0;
                 const interAlt = prev.altitude + t * (curr.altitude - prev.altitude);
-                visiblePoints.push(toCanvasCoords(currentDistance, interAlt));
+                const coords = toCanvasCoords(currentDistance, interAlt);
+                visiblePoints.push({ ...coords, km: currentDistance, altitude: Math.round(interAlt) });
                 break;
             }
         }
@@ -242,6 +253,15 @@ function startElevationAnimation(route) {
             ctx.lineWidth = 3;
             ctx.stroke();
 
+            // Маркери опорних точок із routes.json
+            ctx.fillStyle = '#1b5e20';
+            for (const pt of revealedDataPoints) {
+                ctx.beginPath();
+                ctx.arc(pt.x, pt.y, 3, 0, Math.PI * 2);
+                ctx.fill();
+            }
+
+            // Рухомий індикатор поточної точки анімації
             const leadPoint = visiblePoints[visiblePoints.length - 1];
             ctx.beginPath();
             ctx.arc(leadPoint.x, leadPoint.y, 6, 0, Math.PI * 2);
@@ -250,6 +270,14 @@ function startElevationAnimation(route) {
             ctx.strokeStyle = '#ffffff';
             ctx.lineWidth = 2;
             ctx.stroke();
+
+            // Підпис поточної висоти біля індикатора
+            const label = `${leadPoint.altitude} м`;
+            const labelX = Math.min(Math.max(leadPoint.x - 16, padding.left), width - padding.right - 36);
+            const labelY = Math.max(leadPoint.y - 12, 16);
+            ctx.fillStyle = '#b35000';
+            ctx.font = 'bold 12px system-ui, sans-serif';
+            ctx.fillText(label, labelX, labelY);
         }
 
         if (progress < 1) {
@@ -371,7 +399,13 @@ function normalizeRoutes(items) {
             city: item.city || 'Київ',
             surface: item.surface || '',
             elevationGainM: item.elevationGainM ?? null,
-            description: item.description || ''
+            description: item.description || '',
+            elevationProfile: Array.isArray(item.elevationProfile)
+                ? item.elevationProfile
+                    .map((p) => ({ km: Number(p.km), altitude: Number(p.altitude) }))
+                    .filter((p) => Number.isFinite(p.km) && Number.isFinite(p.altitude))
+                    .sort((a, b) => a.km - b.km)
+                : []
         };
     });
 }
@@ -591,7 +625,7 @@ function renderHome() {
 
             ${renderToolbarAndStatus('Всі')}
 
-            <p id="total-km" style="font-weight: 800; font-size: 1.25rem; color: #b35000; margin-bottom: 20px;">
+            <p id="total-km" class="total-km">
                 Загальна довжина: ${calculateTotalKm(routesData)} км
             </p>
 
@@ -672,6 +706,11 @@ async function renderRouteDetail(params) {
 
     const distanceKm = Number(route.distanceKm ?? route.lengthKm);
     const estimatedTime = (distanceKm / AVERAGE_SPEED_KMH).toFixed(1);
+    const elevationPoints = getElevationPoints(route);
+    const hasElevationData = elevationPoints.length >= 2;
+    const elevationSummary = hasElevationData
+        ? `Точок профілю з routes.json: ${elevationPoints.length} • Мін. висота: ${Math.min(...elevationPoints.map(p => p.altitude))} м • Макс. висота: ${Math.max(...elevationPoints.map(p => p.altitude))} м`
+        : 'Для локально створеного маршруту профіль висоти не заданий.';
 
     // БЕЗПЕЧНО: усі динамічні поля маршруту екрануються через escapeHtml перед підстановкою в HTML
     app.innerHTML = `
@@ -689,11 +728,12 @@ async function renderRouteDetail(params) {
 
                 <div class="elevation-profile">
                     <h3>Профіль висоти маршруту</h3>
+                    <p class="elevation-meta">${escapeHtml(elevationSummary)}</p>
                     <div class="canvas-wrapper">
                         <canvas id="elevation-chart" width="560" height="220"></canvas>
                     </div>
                     <div class="chart-controls">
-                        <button type="button" id="btn-replay" class="btn-refresh">Перезапустити анімацію</button>
+                        <button type="button" id="btn-replay" class="btn-refresh" ${hasElevationData ? '' : 'disabled'}>Перезапустити анімацію</button>
                     </div>
                 </div>
             </div>
@@ -720,7 +760,7 @@ function renderDifficultyFilter(params) {
 
             ${renderToolbarAndStatus(level)}
 
-            <p id="total-km" style="font-weight: 800; font-size: 1.25rem; color: #b35000; margin-bottom: 20px;">
+            <p id="total-km" class="total-km">
                 Загальна довжина: ${calculateTotalKm(filtered)} км
             </p>
 
